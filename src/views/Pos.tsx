@@ -1606,6 +1606,23 @@ export function Pos({ onNavigate, user }: PosProps) {
         </div>
       </aside>
 
+      {/* Barra fija de cobro solo en celular (CSS la muestra ≤980px) */}
+      <div className="pos-mobile-bar">
+        <div className="pos-mobile-total">
+          <span>Total · {cart.length} producto(s)</span>
+          <strong>{formatMoney(totals.total)}</strong>
+        </div>
+        <button
+          type="button"
+          className="primary-button pos-mobile-charge"
+          disabled={!canCharge}
+          onClick={() => void handleCharge()}
+        >
+          <Banknote size={18} />
+          {busy ? "Registrando…" : "Cobrar"}
+        </button>
+      </div>
+
       {receipt?.detail ? (
         <div className="ticket-print-area">
           <TicketPrint detail={receipt.detail} />
