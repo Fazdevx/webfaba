@@ -50,7 +50,6 @@ import {
   parseMoneyToCents,
 } from "../format";
 import type { CashSessionDetail, CustomerRow, PageKey, PosDraftRow, PosProduct, PosUnit, SaleDetail, SaleResult, UserInfo } from "../types";
-import type { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 /** Ventana de cliente ya abierta (se conserva entre navegaciones del POS). */
 let customerWindowRef: Window | null = null;
