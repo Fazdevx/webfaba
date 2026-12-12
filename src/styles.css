@@ -5082,3 +5082,78 @@ p {
     text-align: center;
   }
 }
+/* Sidebar móvil: barra superior compacta de una sola fila (corrige 100vh) */
+
+@media (max-width: 980px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .sidebar {
+    height: auto !important;
+    max-height: 66px;
+    flex-direction: row !important;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .sidebar .brand {
+    padding: 0;
+    border-bottom: 0;
+    flex: 0 0 auto;
+  }
+
+  .sidebar-nav {
+    flex-direction: row !important;
+    flex-wrap: nowrap;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 8px;
+    scrollbar-width: none;
+  }
+
+  .sidebar-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-section {
+    flex-direction: row !important;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+
+  .nav-item {
+    width: auto !important;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .nav-item span:not(.nav-badge) {
+    flex: 0 0 auto;
+  }
+
+  .app-main {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .content {
+    overflow: visible;
+  }
+
+  .pos-scan {
+    top: 74px;
+  }
+}
