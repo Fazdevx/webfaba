@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+
+const BarcodeScanner = lazy(() => import("../components/BarcodeScanner"));
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -12,7 +15,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { adjustStock, getProductEdit, listProducts, saveProduct } from "../api";
+import { adjustStock, findPosProductByBarcode, getProductEdit, listProducts, saveProduct } from "../api";
 import type { PageKey, Product, ProductEditDetail, ProductPage } from "../types";
 import {
   centsToInput,
@@ -45,6 +48,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
   const [reloadToken, setReloadToken] = useState(0);
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showScanner, setShowScanner] = useState(false);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -97,6 +101,15 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
             placeholder="Buscar por nombre, SKU o código de barras…"
             aria-label="Buscar productos"
           />
+          <button
+            type="button"
+            className="icon-button mobile-only"
+            onClick={() => setShowScanner(true)}
+            title="Buscar escaneando el código de barras con la cámara"
+            aria-label="Escanear código de barras con la cámara"
+          >
+            <Camera size={18} />
+          </button>
         </div>
         <div className="toolbar-actions">
           <span className="result-count">
@@ -233,6 +246,31 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
           </div>
         </div>
       </section>
+
+      {showScanner ? (
+        <Suspense fallback={null}>
+          <BarcodeScanner
+            open={showScanner}
+            title="Escanear código de barras"
+            onClose={() => setShowScanner(false)}
+            onDetected={async (code) => {
+              setShowScanner(false);
+              setSearch(code);
+              setError(null);
+              const product = await findPosProductByBarcode(code).catch(() => null);
+              if (product) {
+                setCreating(false);
+                setEditingId(product.id);
+                setNotice(null);
+              } else {
+                setError(
+                  `Código «${code}» no encontrado en el catálogo. Puedes crearlo con «Nuevo producto».`,
+                );
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       {creating || editingId ? (
         <ProductEditor
