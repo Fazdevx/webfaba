@@ -1,0 +1,107 @@
+import { CalendarDays, LogOut, Plus, ShieldCheck } from "lucide-react";
+import type { PageKey, UserInfo } from "../types";
+
+type TopbarProps = {
+  page: PageKey;
+  onNavigate: (page: PageKey) => void;
+  user: UserInfo;
+  onLogout: () => void;
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  OWNER: "Dueño",
+  ADMIN: "Administrador",
+  CASHIER: "Cajero",
+};
+
+const titles: Record<PageKey, { title: string; subtitle: string }> = {
+  dashboard: {
+    title: "Resumen del negocio",
+    subtitle: "Estado del catálogo, inventario y operación de hoy.",
+  },
+  products: {
+    title: "Productos e inventario",
+    subtitle: "Catálogo, códigos de barras, precios, costos y stock por unidad.",
+  },
+  inventory: {
+    title: "Inventario",
+    subtitle: "Stock valorizado, conteo físico e inventario diario generado.",
+  },
+  import: {
+    title: "Importar datos",
+    subtitle: "Carga masiva del catálogo desde Excel con validación previa.",
+  },
+  pos: {
+    title: "Punto de venta",
+    subtitle: "Cobro rápido con lector de código de barras y venta por presentación.",
+  },
+  sales: {
+    title: "Ventas",
+    subtitle: "Comprobantes emitidos, detalle de cobro y anulaciones del turno.",
+  },
+  purchases: {
+    title: "Compras y proveedores",
+    subtitle: "Borradores de compra, facturas de proveedor y actualización de costos.",
+  },
+  customers: {
+    title: "Clientes y fiado",
+    subtitle: "Saldos por cobrar, límites de crédito y pagos de clientes.",
+  },
+  cash: {
+    title: "Caja",
+    subtitle: "Apertura, movimientos, arqueo y cierre por turno.",
+  },
+  reports: {
+    title: "Reportes",
+    subtitle: "Ventas, márgenes, rotación, inventario y resultados del negocio.",
+  },
+  settings: {
+    title: "Configuración",
+    subtitle: "Empresa, impuestos, usuarios, impresoras y respaldos.",
+  },
+};
+
+export function Topbar({ page, onNavigate, user, onLogout }: TopbarProps) {
+  const { title, subtitle } = titles[page];
+  const today = new Intl.DateTimeFormat("es-PE", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(new Date());
+
+  return (
+    <header className="topbar">
+      <div className="topbar-title">
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
+      </div>
+
+      <div className="topbar-actions">
+        <div className="date-chip">
+          <CalendarDays size={16} />
+          <span>{today}</span>
+        </div>
+        <button
+          type="button"
+          className="primary-button compact"
+          onClick={() => onNavigate("pos")}
+        >
+          <Plus size={17} />
+          Nueva venta
+        </button>
+        <div className="user-chip" title={`Sesión de ${user.fullName}`}>
+          <div className="avatar">
+            <ShieldCheck size={17} />
+          </div>
+          <div>
+            <strong>{user.fullName}</strong>
+            <span>{user.roles.map((role) => ROLE_LABELS[role] ?? role).join(", ") || "Sin rol"}</span>
+          </div>
+          <button type="button" className="ghost-button tiny" onClick={onLogout} title="Cerrar sesión">
+            <LogOut size={15} />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
