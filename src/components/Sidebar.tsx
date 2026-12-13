@@ -1,6 +1,5 @@
 import {
   BarChart3,
-  Boxes,
   ClipboardList,
   FileSpreadsheet,
   HandCoins,
@@ -77,7 +76,6 @@ export function Sidebar({ active, onNavigate, reviewCount, user }: SidebarProps)
         </div>
         <div>
           <strong>Fabamarket</strong>
-          <span>POS · Inventario</span>
         </div>
       </div>
 
@@ -109,14 +107,7 @@ export function Sidebar({ active, onNavigate, reviewCount, user }: SidebarProps)
       </nav>
 
       <div className="sidebar-footer">
-        <div className="footer-chip">
-          <Boxes size={15} />
-          <span>SQLite offline-first</span>
-        </div>
-        <div className="footer-chip muted">
-          <ReceiptText size={15} />
-          <span>v1.0.0 · fases 1–5</span>
-        </div>
+        <span className="sidebar-version">v1.0</span>
       </div>
     </aside>
   );

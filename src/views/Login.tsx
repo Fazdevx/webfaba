@@ -36,7 +36,7 @@ export function Login({ onLoggedIn }: LoginProps) {
           </div>
           <div>
             <h1>Fabamarket</h1>
-            <p>POS · Inventario</p>
+            <p>Sistema de gestión comercial</p>
           </div>
         </div>
 

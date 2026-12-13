@@ -1,4 +1,4 @@
-import { CalendarDays, LogOut, Plus, ShieldCheck } from "lucide-react";
+import { CalendarDays, LogOut, Plus } from "lucide-react";
 import type { PageKey, UserInfo } from "../types";
 
 type TopbarProps = {
@@ -61,6 +61,12 @@ const titles: Record<PageKey, { title: string; subtitle: string }> = {
   },
 };
 
+function initialsOf(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "—";
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase();
+}
+
 export function Topbar({ page, onNavigate, user, onLogout }: TopbarProps) {
   const { title, subtitle } = titles[page];
   const today = new Intl.DateTimeFormat("es-PE", {
@@ -90,14 +96,12 @@ export function Topbar({ page, onNavigate, user, onLogout }: TopbarProps) {
           Nueva venta
         </button>
         <div className="user-chip" title={`Sesión de ${user.fullName}`}>
-          <div className="avatar">
-            <ShieldCheck size={17} />
-          </div>
+          <div className="avatar" aria-hidden="true">{initialsOf(user.fullName)}</div>
           <div>
             <strong>{user.fullName}</strong>
             <span>{user.roles.map((role) => ROLE_LABELS[role] ?? role).join(", ") || "Sin rol"}</span>
           </div>
-          <button type="button" className="ghost-button tiny" onClick={onLogout} title="Cerrar sesión">
+          <button type="button" className="ghost-button tiny" onClick={onLogout} title="Cerrar sesión" aria-label="Cerrar sesión">
             <LogOut size={15} />
           </button>
         </div>
