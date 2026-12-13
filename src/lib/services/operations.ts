@@ -176,6 +176,7 @@ interface PurchaseLineDraft {
   baseQtyMilli: number;
   currentBaseCostMicros: number;
   expiresAt: string | null;
+  salePriceCents: number | null;
 }
 
 function validateExpiry(value: string | null | undefined): string | null {
@@ -233,6 +234,13 @@ export async function createPurchase(
     for (const item of input.items) {
       if (item.qtyMilli <= 0) throw new Error("La cantidad de cada producto debe ser mayor que cero.");
       if (item.unitCostMicros < 0) throw new Error("El costo unitario no puede ser negativo.");
+      if (
+        item.salePriceCents !== undefined &&
+        item.salePriceCents !== null &&
+        (!Number.isFinite(item.salePriceCents) || item.salePriceCents <= 0)
+      ) {
+        throw new Error("El precio de venta actualizado debe ser mayor que cero.");
+      }
       const expiresAt = validateExpiry(item.expiresAt);
       const row = await queryOne<any>(
         client,
@@ -279,6 +287,10 @@ export async function createPurchase(
         baseQtyMilli,
         currentBaseCostMicros: Number(row.base_cost),
         expiresAt,
+        salePriceCents:
+          item.salePriceCents !== undefined && item.salePriceCents !== null
+            ? Math.round(item.salePriceCents)
+            : null,
       });
     }
 
@@ -319,6 +331,11 @@ export async function createPurchase(
       if (line.expiresAt) {
         await client.query("UPDATE products SET expires_at=$1, updated_at=now() WHERE id=$2", [
           line.expiresAt, line.productId,
+        ]);
+      }
+      if (line.salePriceCents !== null) {
+        await client.query("UPDATE product_units SET sale_price_cents=$1 WHERE id=$2", [
+          line.salePriceCents, line.productUnitId,
         ]);
       }
 

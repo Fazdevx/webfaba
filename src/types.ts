@@ -22,6 +22,46 @@ export type ProductPage = {
   offset: number;
 };
 
+export type ProductStockFilter = "all" | "in" | "low" | "out" | "negative";
+export type ProductExpiryFilter = "all" | "expired" | "soon" | "valid" | "none";
+export type ProductSort = "name" | "expiry" | "stockAsc" | "priceDesc" | "priceAsc";
+
+export type ListProductsFilters = {
+  categoryId?: string | null;
+  brand?: string | null;
+  stockFilter?: ProductStockFilter | string | null;
+  expiryFilter?: ProductExpiryFilter | string | null;
+  sort?: ProductSort | string | null;
+};
+
+export type ProductCategoryFilterOption = {
+  id: string;
+  label: string;
+  productCount: number;
+  isParent: boolean;
+};
+
+export type ProductBrandFilterOption = {
+  name: string;
+  productCount: number;
+};
+
+export type ProductFilterCounts = {
+  total: number;
+  outOfStock: number;
+  lowStock: number;
+  negativeStock: number;
+  expired: number;
+  expiringSoon: number;
+  noExpiry: number;
+};
+
+export type ProductFilterOptions = {
+  categories: ProductCategoryFilterOption[];
+  brands: ProductBrandFilterOption[];
+  counts: ProductFilterCounts;
+};
+
 export type ImportIssue = {
   row: number;
   level: "error" | "warning" | string;
@@ -340,6 +380,8 @@ export type PurchaseItemInput = {
   qtyMilli: number;
   unitCostMicros: number;
   expiresAt?: string | null;
+  /** Si viene, actualiza el precio de venta de esta presentación al registrar la compra. */
+  salePriceCents?: number | null;
 };
 
 export type CreatePurchaseInput = {

@@ -50,9 +50,11 @@ import type {
   PosDraftDetail,
   PosDraftInput,
   PosDraftRow,
+  ListProductsFilters,
   PosProduct,
   Product,
   ProductEditDetail,
+  ProductFilterOptions,
   ProductPage,
   PurchaseDetail,
   PurchaseRow,
@@ -73,8 +75,21 @@ export function getDashboardStats() {
   return invoke<DashboardStats>("get_dashboard_stats");
 }
 
-export function listProducts(query: string, limit = 50, offset = 0) {
-  return invoke<ProductPage>("list_products", { query, limit, offset });
+export function listProducts(query: string, limit = 50, offset = 0, filters?: ListProductsFilters) {
+  return invoke<ProductPage>("list_products", {
+    query,
+    limit,
+    offset,
+    categoryId: filters?.categoryId ?? null,
+    brand: filters?.brand ?? null,
+    stockFilter: filters?.stockFilter ?? "all",
+    expiryFilter: filters?.expiryFilter ?? "all",
+    sort: filters?.sort ?? "name",
+  });
+}
+
+export function listProductFilterOptions() {
+  return invoke<ProductFilterOptions>("list_product_filter_options");
 }
 
 export function findProductByBarcode(barcode: string) {

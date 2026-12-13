@@ -357,7 +357,7 @@ export function Inventory() {
         </button>
         <button
           type="button"
-          className="primary-button mobile-only"
+          className="primary-button"
           onClick={() => {
             setScanError(null);
             setScannerOpen(true);

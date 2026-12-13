@@ -3,20 +3,41 @@ import { lazy, Suspense, useEffect, useState } from "react";
 const BarcodeScanner = lazy(() => import("../components/BarcodeScanner"));
 import {
   AlertTriangle,
+  ArrowUpDown,
+  CalendarDays,
   Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
+  Filter,
   PackageSearch,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  Tag,
   X,
 } from "lucide-react";
-import { adjustStock, findPosProductByBarcode, getProductEdit, listProducts, saveProduct } from "../api";
-import type { PageKey, Product, ProductEditDetail, ProductPage } from "../types";
+import {
+  adjustStock,
+  findPosProductByBarcode,
+  getProductEdit,
+  listProductFilterOptions,
+  listProducts,
+  saveProduct,
+} from "../api";
+import type {
+  PageKey,
+  Product,
+  ProductEditDetail,
+  ProductExpiryFilter,
+  ProductFilterOptions,
+  ProductPage,
+  ProductSort,
+  ProductStockFilter,
+} from "../types";
 import {
   centsToInput,
   formatCost,
@@ -51,6 +72,38 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
   const [showScanner, setShowScanner] = useState(false);
   const [creating, setCreating] = useState(false);
 
+  const [categoryId, setCategoryId] = useState("all");
+  const [brand, setBrand] = useState("all");
+  const [stockFilter, setStockFilter] = useState<ProductStockFilter>("all");
+  const [expiryFilter, setExpiryFilter] = useState<ProductExpiryFilter>("all");
+  const [sort, setSort] = useState<ProductSort>("name");
+  const [filterOptions, setFilterOptions] = useState<ProductFilterOptions | null>(null);
+
+  const hasActiveFilters =
+    debouncedSearch !== "" ||
+    categoryId !== "all" ||
+    brand !== "all" ||
+    stockFilter !== "all" ||
+    expiryFilter !== "all" ||
+    sort !== "name";
+
+  function applyFilterChange(setter: () => void) {
+    setter();
+    setOffset(0);
+  }
+
+  function clearFilters() {
+    applyFilterChange(() => {
+      setSearch("");
+      setDebouncedSearch("");
+      setCategoryId("all");
+      setBrand("all");
+      setStockFilter("all");
+      setExpiryFilter("all");
+      setSort("name");
+    });
+  }
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(search.trim());
@@ -61,10 +114,28 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
 
   useEffect(() => {
     let cancelled = false;
+    listProductFilterOptions()
+      .then((options) => {
+        if (!cancelled) setFilterOptions(options);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey, reloadToken]);
+
+  useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setError(null);
 
-    listProducts(debouncedSearch, PAGE_SIZE, offset)
+    listProducts(debouncedSearch, PAGE_SIZE, offset, {
+      categoryId,
+      brand,
+      stockFilter,
+      expiryFilter,
+      sort,
+    })
       .then((result) => {
         if (!cancelled) setPage(result);
       })
@@ -80,7 +151,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, offset, refreshKey, reloadToken]);
+  }, [debouncedSearch, offset, refreshKey, reloadToken, categoryId, brand, stockFilter, expiryFilter, sort]);
 
   const total = page?.total ?? 0;
   const items = page?.items ?? [];
@@ -103,7 +174,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
           />
           <button
             type="button"
-            className="icon-button mobile-only"
+            className="icon-button"
             onClick={() => setShowScanner(true)}
             title="Buscar escaneando el código de barras con la cámara"
             aria-label="Escanear código de barras con la cámara"
@@ -142,6 +213,149 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
         </div>
       </section>
 
+      <section className="card products-filter-card" aria-label="Filtros de productos">
+        <div className="products-filters">
+          <label className="field">
+            <span><Tag size={13} /> Categoría</span>
+            <select
+              value={categoryId}
+              onChange={(event) => applyFilterChange(() => setCategoryId(event.target.value))}
+              aria-label="Filtrar por categoría"
+            >
+              <option value="all">Todas las categorías</option>
+              {(filterOptions?.categories ?? []).map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.label} ({formatInt(category.productCount)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Marca</span>
+            <select
+              value={brand}
+              onChange={(event) => applyFilterChange(() => setBrand(event.target.value))}
+              aria-label="Filtrar por marca"
+            >
+              <option value="all">Todas las marcas</option>
+              {(filterOptions?.brands ?? []).map((brandOption) => (
+                <option key={brandOption.name} value={brandOption.name}>
+                  {brandOption.name} ({formatInt(brandOption.productCount)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span><PackageSearch size={13} /> Stock</span>
+            <select
+              value={stockFilter}
+              onChange={(event) => applyFilterChange(() => setStockFilter(event.target.value as ProductStockFilter))}
+              aria-label="Filtrar por stock"
+            >
+              <option value="all">Todo el stock</option>
+              <option value="in">Con stock</option>
+              <option value="low">Stock bajo (en o bajo el mínimo)</option>
+              <option value="out">Sin stock</option>
+              <option value="negative">Stock negativo</option>
+            </select>
+          </label>
+          <label className="field">
+            <span><CalendarDays size={13} /> Vencimiento</span>
+            <select
+              value={expiryFilter}
+              onChange={(event) => applyFilterChange(() => setExpiryFilter(event.target.value as ProductExpiryFilter))}
+              aria-label="Filtrar por vencimiento"
+            >
+              <option value="all">Todas las fechas</option>
+              <option value="expired">Vencidos</option>
+              <option value="soon">Por vencer (30 días)</option>
+              <option value="valid">Vigentes (&gt; 30 días)</option>
+              <option value="none">Sin fecha de vencimiento</option>
+            </select>
+          </label>
+          <label className="field">
+            <span><ArrowUpDown size={13} /> Ordenar</span>
+            <select
+              value={sort}
+              onChange={(event) => applyFilterChange(() => setSort(event.target.value as ProductSort))}
+              aria-label="Ordenar productos"
+            >
+              <option value="name">Nombre A–Z</option>
+              <option value="expiry">Vencimiento más cercano</option>
+              <option value="stockAsc">Stock: de menor a mayor</option>
+              <option value="priceDesc">Precio: de mayor a menor</option>
+              <option value="priceAsc">Precio: de menor a mayor</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="filter-chips" role="group" aria-label="Filtros rápidos">
+          <button
+            type="button"
+            className={`filter-chip${!hasActiveFilters ? " active" : ""}`}
+            onClick={clearFilters}
+          >
+            <Filter size={13} /> Todos
+            {filterOptions ? <span className="chip-count">{formatInt(filterOptions.counts.total)}</span> : null}
+          </button>
+          {filterOptions && filterOptions.counts.outOfStock > 0 ? (
+            <button
+              type="button"
+              className={`filter-chip danger${stockFilter === "out" ? " active" : ""}`}
+              onClick={() => applyFilterChange(() => setStockFilter(stockFilter === "out" ? "all" : "out"))}
+              aria-pressed={stockFilter === "out"}
+            >
+              Sin stock <span className="chip-count">{formatInt(filterOptions.counts.outOfStock)}</span>
+            </button>
+          ) : null}
+          {filterOptions && filterOptions.counts.lowStock > 0 ? (
+            <button
+              type="button"
+              className={`filter-chip warning${stockFilter === "low" ? " active" : ""}`}
+              onClick={() => applyFilterChange(() => setStockFilter(stockFilter === "low" ? "all" : "low"))}
+              aria-pressed={stockFilter === "low"}
+            >
+              Stock bajo <span className="chip-count">{formatInt(filterOptions.counts.lowStock)}</span>
+            </button>
+          ) : null}
+          {filterOptions && filterOptions.counts.expired > 0 ? (
+            <button
+              type="button"
+              className={`filter-chip danger${expiryFilter === "expired" ? " active" : ""}`}
+              onClick={() => applyFilterChange(() => setExpiryFilter(expiryFilter === "expired" ? "all" : "expired"))}
+              aria-pressed={expiryFilter === "expired"}
+            >
+              <CalendarDays size={13} /> Vencidos <span className="chip-count">{formatInt(filterOptions.counts.expired)}</span>
+            </button>
+          ) : null}
+          {filterOptions && filterOptions.counts.expiringSoon > 0 ? (
+            <button
+              type="button"
+              className={`filter-chip warning${expiryFilter === "soon" ? " active" : ""}`}
+              onClick={() => applyFilterChange(() => setExpiryFilter(expiryFilter === "soon" ? "all" : "soon"))}
+              aria-pressed={expiryFilter === "soon"}
+            >
+              <CalendarDays size={13} /> Por vencer (30 días) <span className="chip-count">{formatInt(filterOptions.counts.expiringSoon)}</span>
+            </button>
+          ) : null}
+          {filterOptions && filterOptions.counts.noExpiry > 0 ? (
+            <button
+              type="button"
+              className={`filter-chip${expiryFilter === "none" ? " active" : ""}`}
+              onClick={() => applyFilterChange(() => setExpiryFilter(expiryFilter === "none" ? "all" : "none"))}
+              aria-pressed={expiryFilter === "none"}
+            >
+              Sin fecha <span className="chip-count">{formatInt(filterOptions.counts.noExpiry)}</span>
+            </button>
+          ) : null}
+          {hasActiveFilters ? (
+            <button type="button" className="filter-chip clear" onClick={clearFilters}>
+              <RotateCcw size={13} /> Limpiar filtros
+            </button>
+          ) : null}
+        </div>
+      </section>
+
       {error ? (
         <div className="error-panel">
           <AlertTriangle size={22} />
@@ -159,7 +373,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
       ) : null}
 
       <section className="card table-card">
-        <div className="table-wrap">
+        <div className="table-wrap products-table-wrap">
           <table className="data-table products-table">
             <thead>
               <tr>
@@ -169,6 +383,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
                 <th className="align-right">Precio</th>
                 <th className="align-right">Margen</th>
                 <th className="align-right">Stock</th>
+                <th>Vencimiento</th>
                 <th>Estado</th>
                 <th />
               </tr>
@@ -177,7 +392,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
               {loading && items.length === 0
                 ? Array.from({ length: 8 }).map((_, index) => (
                     <tr key={`skeleton-${index}`} className="skeleton-row">
-                      <td colSpan={8}>
+                      <td colSpan={9}>
                         <div className="skeleton skeleton-line" />
                       </td>
                     </tr>
@@ -193,20 +408,41 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
           </table>
         </div>
 
+        <div className="product-cards" aria-label="Productos en tarjetas">
+          {loading && items.length === 0
+            ? Array.from({ length: 5 }).map((_, index) => (
+                <div key={`card-skeleton-${index}`} className="product-card">
+                  <div className="skeleton skeleton-line" />
+                  <div className="skeleton skeleton-line short" />
+                </div>
+              ))
+            : items.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onEdit={() => { setEditingId(product.id); setCreating(false); setNotice(null); }}
+                />
+              ))}
+        </div>
+
         {!loading && items.length === 0 ? (
           <div className="empty-state">
             <PackageSearch size={34} />
             <strong>
-              {debouncedSearch
-                ? "No encontramos productos con esa búsqueda"
+              {hasActiveFilters
+                ? "Sin productos con esos filtros"
                 : "El catálogo está vacío"}
             </strong>
             <p>
-              {debouncedSearch
-                ? "Prueba con otro nombre, SKU o código de barras."
+              {hasActiveFilters
+                ? "Prueba con otra categoría, stock o vencimiento, o limpia los filtros para ver todo el catálogo."
                 : "Importa el Excel para cargar productos, precios y stock, o crea el primero manualmente."}
             </p>
-            {!debouncedSearch ? (
+            {hasActiveFilters ? (
+              <button type="button" className="secondary-button" onClick={clearFilters}>
+                <RotateCcw size={15} /> Limpiar filtros
+              </button>
+            ) : (
               <button
                 type="button"
                 className="primary-button"
@@ -215,7 +451,7 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
                 <FileSpreadsheet size={17} />
                 Importar Excel
               </button>
-            ) : null}
+            )}
           </div>
         ) : null}
 
@@ -288,26 +524,64 @@ export function Products({ onNavigate, refreshKey }: ProductsProps) {
   );
 }
 
-export function ExpiryPill({ expiresAt }: { expiresAt: string | null }) {
-  if (!expiresAt) return null;
+/** "2026-08-15" → "15/08/2026" sin pasar por Date (evita corrimientos por zona horaria). */
+export function formatExpiryDate(expiresAt: string): string {
+  const parts = expiresAt.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return expiresAt;
+  const [year, month, day] = parts;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(day)}/${pad(month)}/${year}`;
+}
+
+function expiryDaysLeft(expiresAt: string): number {
   const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  if (expiresAt < todayStr) {
-    return <span className="status-pill danger">Vencido {expiresAt}</span>;
-  }
-  const days = Math.round(
+  return Math.round(
     (Date.UTC(...(expiresAt.split("-").map(Number) as [number, number, number])) -
       Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
       86_400_000,
   );
-  if (days <= 30) {
-    return (
-      <span className="status-pill warning">
-        <AlertTriangle size={13} /> Vence en {days}d
-      </span>
-    );
+}
+
+type ExpiryTone = "expired" | "urgent" | "soon" | "ok";
+
+function expiryTone(days: number): ExpiryTone {
+  if (days < 0) return "expired";
+  if (days <= 7) return "urgent";
+  if (days <= 30) return "soon";
+  return "ok";
+}
+
+export function ExpiryPill({ expiresAt }: { expiresAt: string | null }) {
+  if (!expiresAt) return null;
+  const days = expiryDaysLeft(expiresAt);
+  const tone = expiryTone(days);
+  const label =
+    days < 0
+      ? `Vencido hace ${-days}d`
+      : days === 0
+        ? "Vence hoy"
+        : days === 1
+          ? "Vence mañana"
+          : `Vence en ${days}d`;
+  return (
+    <span className={`status-pill expiry-pill-${tone}`} title={`Vence el ${formatExpiryDate(expiresAt)}`}>
+      {tone === "expired" || tone === "urgent" ? <AlertTriangle size={13} /> : null}
+      {label}
+    </span>
+  );
+}
+
+/** Celda completa de vencimiento: fecha legible + estado con días restantes. */
+export function ExpiryCell({ expiresAt }: { expiresAt: string | null }) {
+  if (!expiresAt) {
+    return <span className="expiry-none">Sin fecha</span>;
   }
-  return <span className="status-pill ok">Vence {expiresAt}</span>;
+  return (
+    <div className="expiry-cell">
+      <span className="expiry-date mono">{formatExpiryDate(expiresAt)}</span>
+      <ExpiryPill expiresAt={expiresAt} />
+    </div>
+  );
 }
 
 function ProductTableRow({ product, onEdit }: { product: Product; onEdit: () => void }) {
@@ -348,13 +622,15 @@ function ProductTableRow({ product, onEdit }: { product: Product; onEdit: () => 
         </span>
       </td>
       <td>
-        <ExpiryPill expiresAt={product.expiresAt} />
+        <ExpiryCell expiresAt={product.expiresAt} />
+      </td>
+      <td>
         {product.reviewRequired ? (
           <span className="status-pill warning">
             <AlertTriangle size={13} />
             Revisar
           </span>
-        ) : product.expiresAt ? null : (
+        ) : (
           <span className="status-pill ok">OK</span>
         )}
       </td>
@@ -364,6 +640,63 @@ function ProductTableRow({ product, onEdit }: { product: Product; onEdit: () => 
         </button>
       </td>
     </tr>
+  );
+}
+
+/** Tarjeta de producto para pantallas chicas (reemplaza la tabla en móvil). */
+function ProductCard({ product, onEdit }: { product: Product; onEdit: () => void }) {
+  const isOut = product.stockMilli <= 0;
+  const isLow =
+    product.minStockMilli > 0 && product.stockMilli <= product.minStockMilli;
+
+  return (
+    <article className="product-card">
+      <div className="product-card-head">
+        <div className="product-card-title">
+          <strong>{product.name}</strong>
+          <span>
+            {product.category ?? "Sin categoría"}
+            {product.brand ? ` · ${product.brand}` : ""}
+          </span>
+        </div>
+        <button type="button" className="icon-button product-card-edit" onClick={onEdit} title="Editar producto" aria-label={`Editar ${product.name}`}>
+          <Pencil size={16} />
+        </button>
+      </div>
+
+      <div className="product-card-metrics">
+        <div>
+          <span>Precio</span>
+          <strong>{formatMoney(product.salePriceCents)}</strong>
+        </div>
+        <div>
+          <span>Costo</span>
+          <strong className="muted-cell">{formatCost(product.costMicros)}</strong>
+        </div>
+        <div>
+          <span>Margen</span>
+          <span className={`margin-pill ${marginClass(product.marginBps)}`}>
+            {formatPercent(product.marginBps)}
+          </span>
+        </div>
+        <div>
+          <span>Stock</span>
+          <span className={`stock-pill${isOut ? " out" : isLow ? " low" : ""}`}>
+            {formatQty(product.stockMilli)} {product.unit.toLowerCase()}
+          </span>
+        </div>
+      </div>
+
+      <div className="product-card-foot">
+        <span className="mono muted-cell">{product.barcode ?? product.sku}</span>
+        <ExpiryCell expiresAt={product.expiresAt} />
+        {product.reviewRequired ? (
+          <span className="status-pill warning">
+            <AlertTriangle size={13} /> Revisar
+          </span>
+        ) : null}
+      </div>
+    </article>
   );
 }
 

@@ -1033,7 +1033,7 @@ export function Pos({ onNavigate, user }: PosProps) {
           </span>
           <button
             type="button"
-            className="icon-button mobile-only"
+            className="icon-button"
             onClick={() => setShowScanner(true)}
             title="Escanear código de barras con la cámara"
             aria-label="Escanear con la cámara"
@@ -1765,10 +1765,10 @@ export function Pos({ onNavigate, user }: PosProps) {
             title="Escanear producto"
             onClose={() => setShowScanner(false)}
             onDetected={async (code) => {
-              const added = await scanCode(code);
-              if (added) {
-                setShowScanner(false);
-              }
+              // Cerrar primero: libera la cámara y evita que el alta de
+              // producto (si el código no existe) se abra sobre el escáner.
+              setShowScanner(false);
+              await scanCode(code);
             }}
           />
         </Suspense>

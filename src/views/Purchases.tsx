@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   PackageSearch,
   Plus,
+  ReceiptText,
   RefreshCw,
   Search,
   ShoppingCart,
@@ -13,25 +15,60 @@ import {
 import {
   addPurchasePayment,
   createPurchase,
+  findPosProductByBarcode,
   getPurchaseDetail,
   listPurchases,
   listSuppliers,
   searchPosProducts,
 } from "../api";
-import { centsToInput, formatCost, formatDate, formatMoney, formatQty, parseMoneyToCents } from "../format";
+import {
+  centsToInput,
+  formatCost,
+  formatDate,
+  formatMoney,
+  formatPercent,
+  formatQty,
+  marginClass,
+  microsToInput,
+  parseCostToMicros,
+  parseMoneyToCents,
+} from "../format";
 import type { PosProduct, PurchaseDetail, PurchaseRow, SupplierRow } from "../types";
+
+const BarcodeScanner = lazy(() => import("../components/BarcodeScanner"));
 
 type DraftLine = {
   key: string;
   productUnitId: string;
   label: string;
-  qty: string;
-  unitCost: string; // soles, con IGV si el documento lo trae
+  qtyMilli: number;
+  /** Costo unitario de factura (con IGV si el documento lo trae), en micros por presentación. */
+  unitCostMicros: number;
+  /** Precio de venta vigente de la presentación al agregar la línea (centavos). */
+  salePriceCents: number;
+  /** Nuevo precio de venta a aplicar al registrar la compra, si se pidió. */
+  newSalePriceCents: number | null;
   taxRateBps: number;
   expiresAt: string;
 };
 
+type EntryMode = "total" | "unit";
+
 let lineSeq = 0;
+
+/** Costo/precio/utilidad de una presentación. La utilidad y el margen se
+ *  calculan netos de IGV, igual que el margen del catálogo: precio de venta
+ *  neto menos costo neto (el IGV del costo se recupera como crédito fiscal). */
+function economics(unitCostMicros: number, salePriceCents: number, taxRateBps: number, qtyMilli: number) {
+  const netUnitMicros =
+    taxRateBps > 0 ? Math.round((unitCostMicros * 10_000) / (10_000 + taxRateBps)) : unitCostMicros;
+  const netSaleCents = taxRateBps > 0 ? salePriceCents / (1 + taxRateBps / 10_000) : salePriceCents;
+  const utilityUnitCents = netSaleCents - netUnitMicros / 10_000;
+  const marginBps = netSaleCents > 0 ? Math.round((utilityUnitCents / netSaleCents) * 10_000) : null;
+  const totalCents = Math.round(((qtyMilli * unitCostMicros) / 1000 / 10_000));
+  const utilityTotalCents = Math.round(utilityUnitCents * (qtyMilli / 1000));
+  return { netUnitMicros, netSaleCents, utilityUnitCents, marginBps, totalCents, utilityTotalCents };
+}
 
 export function Purchases() {
   const [supplierName, setSupplierName] = useState("");
@@ -45,9 +82,16 @@ export function Purchases() {
   const [results, setResults] = useState<PosProduct[]>([]);
   const [selected, setSelected] = useState<PosProduct | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState("");
+  const [showScanner, setShowScanner] = useState(false);
+  const [entryMode, setEntryMode] = useState<EntryMode>("total");
   const [qtyInput, setQtyInput] = useState("1");
+  const [totalInput, setTotalInput] = useState("");
   const [costInput, setCostInput] = useState("");
   const [expiryInput, setExpiryInput] = useState("");
+  const [marginInput, setMarginInput] = useState("30");
+  const [salePriceInput, setSalePriceInput] = useState("");
+  const [salePriceTouched, setSalePriceTouched] = useState(false);
+  const [updateSalePrice, setUpdateSalePrice] = useState(false);
 
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [history, setHistory] = useState<PurchaseRow[]>([]);
@@ -64,9 +108,8 @@ export function Purchases() {
     let grossCents = 0;
     let taxCents = 0;
     for (const line of lines) {
-      const qty = Number(line.qty.replace(",", ".")) || 0;
-      const unitCents = parseMoneyToCents(line.unitCost);
-      const gross = Math.round(qty * unitCents);
+      const grossMicros = (line.qtyMilli * line.unitCostMicros) / 1000;
+      const gross = Math.round(grossMicros / 10_000);
       grossCents += gross;
       if (line.taxRateBps > 0) {
         taxCents += Math.round((gross * line.taxRateBps) / (10_000 + line.taxRateBps));
@@ -97,11 +140,46 @@ export function Purchases() {
   }
 
   const selectedUnit = selected?.units.find((u) => u.id === selectedUnitId) ?? null;
-  const enteredCostCents = parseMoneyToCents(costInput);
-  const enteredNetMicros =
-    enteredCostCents > 0 && selected
-      ? Math.round(((enteredCostCents * 10_000) * 10_000) / (10_000 + selected.taxRateBps))
+  const taxRateBps = selected?.taxRateBps ?? 0;
+  const qtyValue = Number(qtyInput.replace(",", ".")) || 0;
+  const qtyMilli = Math.round(qtyValue * 1000);
+
+  // Costo/precio según el modo de ingreso: por precio total de la factura
+  // (unidades totales + precio total → costo unitario) o por costo unitario.
+  const enteredTotalCents = parseMoneyToCents(totalInput);
+  const enteredUnitCostMicros =
+    entryMode === "total"
+      ? qtyMilli > 0 && enteredTotalCents > 0
+        ? Math.round(((enteredTotalCents * 10_000) * 1000) / qtyMilli)
+        : 0
+      : parseCostToMicros(costInput);
+  const enteredLineTotalCents =
+    qtyMilli > 0 && enteredUnitCostMicros > 0
+      ? Math.round(((qtyMilli * enteredUnitCostMicros) / 1000) / 10_000)
       : 0;
+  const entered = economics(
+    enteredUnitCostMicros,
+    selectedUnit?.priceCents ?? 0,
+    taxRateBps,
+    qtyMilli,
+  );
+
+  // Precio de venta sugerido para el margen deseado (neto de IGV y luego
+  // reexpresado con IGV, que es el precio que paga el cliente).
+  const desiredMarginPct = Number(marginInput.replace(",", ".")) || 0;
+  const suggestedSalePriceCents =
+    entered.netUnitMicros > 0 && desiredMarginPct >= 0 && desiredMarginPct < 100
+      ? Math.round(
+          (entered.netUnitMicros / 10_000 / (1 - desiredMarginPct / 100)) *
+            (1 + taxRateBps / 10_000),
+        )
+      : 0;
+
+  useEffect(() => {
+    if (!salePriceTouched && suggestedSalePriceCents > 0) {
+      setSalePriceInput(centsToInput(suggestedSalePriceCents));
+    }
+  }, [suggestedSalePriceCents, salePriceTouched]);
 
   useEffect(() => {
     loadHistory();
@@ -122,13 +200,40 @@ export function Purchases() {
     };
   }, [query]);
 
+  function resetEntryForm() {
+    setSelected(null);
+    setQuery("");
+    setQtyInput("1");
+    setTotalInput("");
+    setCostInput("");
+    setExpiryInput("");
+    setMarginInput("30");
+    setSalePriceInput("");
+    setSalePriceTouched(false);
+    setUpdateSalePrice(false);
+  }
+
   function pickProduct(product: PosProduct) {
     setSelected(product);
     const base = product.units.find((u) => u.isDefault) ?? product.units[0];
     setSelectedUnitId(base?.id ?? "");
     setExpiryInput(product.expiresAt ?? "");
+    setSalePriceTouched(false);
+    setUpdateSalePrice(false);
+    setError(null);
     setQuery(product.name);
     setResults([]);
+  }
+
+  function switchEntryMode(next: EntryMode) {
+    if (next === entryMode) return;
+    if (next === "unit" && enteredUnitCostMicros > 0) {
+      setCostInput(microsToInput(enteredUnitCostMicros));
+    }
+    if (next === "total" && enteredLineTotalCents > 0) {
+      setTotalInput(centsToInput(enteredLineTotalCents));
+    }
+    setEntryMode(next);
   }
 
   function addLine() {
@@ -138,14 +243,21 @@ export function Purchases() {
     }
     const unit = selected.units.find((u) => u.id === selectedUnitId);
     if (!unit) return;
-    const qty = Number(qtyInput.replace(",", ".")) || 0;
-    if (qty <= 0) {
-      setError("La cantidad debe ser mayor que cero.");
+    if (qtyMilli <= 0) {
+      setError("Las unidades totales deben ser mayores que cero.");
       return;
     }
-    const costCents = parseMoneyToCents(costInput);
-    if (costCents <= 0) {
+    if (entryMode === "total" && enteredTotalCents <= 0) {
+      setError("Ingresa el precio total de esta línea en la factura. El costo unitario se calcula solo: precio total ÷ unidades.");
+      return;
+    }
+    if (entryMode === "unit" && enteredUnitCostMicros <= 0) {
       setError("Ingresa el costo unitario de la presentación.");
+      return;
+    }
+    const intendedSalePriceCents = updateSalePrice ? parseMoneyToCents(salePriceInput) : null;
+    if (updateSalePrice && (intendedSalePriceCents === null || intendedSalePriceCents <= 0)) {
+      setError("Ingresa el nuevo precio de venta o desmarca «actualizar precio de venta».");
       return;
     }
     lineSeq += 1;
@@ -156,17 +268,15 @@ export function Purchases() {
         key: `line-${lineSeq}`,
         productUnitId: unit.id,
         label: unit.factorMilli > 1000 ? `${selected.name} (${unit.name})` : selected.name,
-        qty: qtyInput,
-        unitCost: centsToInput(costCents),
+        qtyMilli,
+        unitCostMicros: enteredUnitCostMicros,
+        salePriceCents: intendedSalePriceCents ?? unit.priceCents,
+        newSalePriceCents: intendedSalePriceCents,
         taxRateBps: selected.taxRateBps,
         expiresAt: expiryInput,
       },
     ]);
-    setSelected(null);
-    setQuery("");
-    setQtyInput("1");
-    setCostInput("");
-    setExpiryInput("");
+    resetEntryForm();
   }
 
   async function handleReceive() {
@@ -182,12 +292,13 @@ export function Purchases() {
         notes: notes.trim() || null,
         items: lines.map((line) => ({
           productUnitId: line.productUnitId,
-          qtyMilli: Math.round((Number(line.qty.replace(",", ".")) || 0) * 1000),
-          unitCostMicros: parseMoneyToCents(line.unitCost) * 10_000,
+          qtyMilli: line.qtyMilli,
+          unitCostMicros: line.unitCostMicros,
           expiresAt: line.expiresAt.trim() || null,
+          salePriceCents: line.newSalePriceCents,
         })),
       });
-      setNotice(`Compra ${created.number} registrada: stock y costo promedio actualizados.`);
+      setNotice(`Compra ${created.number} registrada: stock, costo promedio y precios de venta actualizados.`);
       setLines([]);
       setSupplierName("");
       setSupplierTaxId("");
@@ -233,12 +344,15 @@ export function Purchases() {
     }
   }
 
+  const baseUnitsReceivedMilli =
+    selectedUnit && qtyMilli > 0 ? Math.trunc((qtyMilli * selectedUnit.factorMilli) / 1000) : 0;
+
   return (
     <div className="page-stack">
       <section className="toolbar-card">
         <div>
           <h2 className="section-title"><ShoppingCart size={19} /> Nueva compra</h2>
-          <p className="section-subtitle">Recepción de mercadería: suma stock, actualiza el costo promedio y deja la cuenta por pagar.</p>
+          <p className="section-subtitle">Recepción de mercadería desde la factura: suma stock, calcula el costo unitario desde el precio total y deja la cuenta por pagar.</p>
         </div>
         <button type="button" className="secondary-button" onClick={loadHistory} disabled={loading}>
           <RefreshCw size={16} className={loading ? "spin" : ""} /> Actualizar
@@ -288,11 +402,20 @@ export function Purchases() {
 
         <section className="card">
           <div className="card-header">
-            <div><h2>Agregar productos</h2><p>Busca por nombre, SKU o código de barras.</p></div>
+            <div><h2>Agregar productos</h2><p>Busca por nombre, SKU, con la cámara o leyendo el código de barras.</p></div>
           </div>
           <div className="search-box">
             <Search size={18} />
-            <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSelected(null); }} placeholder="Buscar producto…" aria-label="Buscar producto para compra" />
+            <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setSelected(null); }} placeholder="Buscar producto o escanear…" aria-label="Buscar producto para compra" />
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => { setError(null); setShowScanner(true); }}
+              title="Escanear el código de barras con la cámara"
+              aria-label="Escanear código de barras con la cámara"
+            >
+              <Camera size={18} />
+            </button>
           </div>
           {!selected && results.length > 0 ? (
             <div className="purchase-results">
@@ -316,7 +439,10 @@ export function Purchases() {
           {selected ? (
             <div className="purchase-pick">
               <label className="field"><span>Presentación</span>
-                <select value={selectedUnitId} onChange={(e) => setSelectedUnitId(e.target.value)}>
+                <select
+                  value={selectedUnitId}
+                  onChange={(e) => { setSelectedUnitId(e.target.value); setSalePriceTouched(false); }}
+                >
                   {selected.units.map((unit) => (
                     <option key={unit.id} value={unit.id}>
                       {unit.name} · venta {formatMoney(unit.priceCents)} · costo {formatCost(unit.costMicros)}
@@ -324,29 +450,135 @@ export function Purchases() {
                   ))}
                 </select>
               </label>
-              {selectedUnit ? (
-                <div className="purchase-current-prices">
-                  <div><span>Precio de venta actual</span><strong>{formatMoney(selectedUnit.priceCents)}</strong></div>
-                  <div><span>Costo actual ({selectedUnit.name})</span><strong>{formatCost(selectedUnit.costMicros)}</strong></div>
-                  {enteredNetMicros > 0 ? (
-                    <div><span>Costo neto tras esta compra</span><strong>{formatCost(enteredNetMicros)}</strong></div>
-                  ) : null}
-                </div>
-              ) : null}
-              <label className="field"><span>Cantidad recibida</span>
-                <input type="number" min="0.001" step="0.001" value={qtyInput} onChange={(e) => setQtyInput(e.target.value)} />
+
+              <div className="entry-mode-toggle" role="group" aria-label="Modo de ingreso de la línea">
+                <button
+                  type="button"
+                  className={entryMode === "total" ? "active" : ""}
+                  onClick={() => switchEntryMode("total")}
+                  aria-pressed={entryMode === "total"}
+                >
+                  <ReceiptText size={15} /> Precio total (factura)
+                </button>
+                <button
+                  type="button"
+                  className={entryMode === "unit" ? "active" : ""}
+                  onClick={() => switchEntryMode("unit")}
+                  aria-pressed={entryMode === "unit"}
+                >
+                  Costo unitario
+                </button>
+              </div>
+
+              <label className="field">
+                <span>{entryMode === "total" ? "Unidades totales recibidas" : "Cantidad recibida"}</span>
+                <input type="text" inputMode="decimal" value={qtyInput} onChange={(e) => setQtyInput(e.target.value)} placeholder="24" />
               </label>
-              <label className="field"><span>Costo unitario (S/)</span>
-                <input type="text" inputMode="decimal" value={costInput} onChange={(e) => setCostInput(e.target.value)} placeholder="0.00" />
-              </label>
+              {entryMode === "total" ? (
+                <label className="field">
+                  <span>Precio total de la línea en la factura (S/)</span>
+                  <input type="text" inputMode="decimal" value={totalInput} onChange={(e) => setTotalInput(e.target.value)} placeholder="48.00" autoFocus />
+                </label>
+              ) : (
+                <label className="field">
+                  <span>Costo unitario (S/)</span>
+                  <input type="text" inputMode="decimal" value={costInput} onChange={(e) => setCostInput(e.target.value)} placeholder="0.0000" autoFocus />
+                </label>
+              )}
               <label className="field"><span>Vencimiento (opcional)</span>
                 <input type="date" value={expiryInput} onChange={(e) => setExpiryInput(e.target.value)} />
               </label>
+
+              <div className="purchase-current-prices" aria-live="polite">
+                {entryMode === "total" ? (
+                  <div>
+                    <span>Costo unitario calculado</span>
+                    <strong>{enteredUnitCostMicros > 0 ? formatCost(enteredUnitCostMicros) : "—"}</strong>
+                    <small>precio total ÷ unidades</small>
+                  </div>
+                ) : (
+                  <div>
+                    <span>Precio total de la línea</span>
+                    <strong>{enteredLineTotalCents > 0 ? formatMoney(enteredLineTotalCents) : "—"}</strong>
+                    <small>cantidad × costo unitario</small>
+                  </div>
+                )}
+                <div>
+                  <span>Costo neto (sin IGV)</span>
+                  <strong>{entered.netUnitMicros > 0 ? formatCost(entered.netUnitMicros) : "—"}</strong>
+                  <small>el que va al inventario</small>
+                </div>
+                <div>
+                  <span>Precio de venta actual</span>
+                  <strong>{selectedUnit ? formatMoney(selectedUnit.priceCents) : "—"}</strong>
+                  <small>{selectedUnit?.name ?? ""}</small>
+                </div>
+                <div>
+                  <span>Utilidad por unidad</span>
+                  <strong className={entered.marginBps !== null && enteredUnitCostMicros > 0 ? (entered.utilityUnitCents < 0 ? "text-rose" : "text-green") : undefined}>
+                    {enteredUnitCostMicros > 0 && selectedUnit ? formatMoney(Math.round(entered.utilityUnitCents)) : "—"}
+                  </strong>
+                  <small>
+                    {enteredUnitCostMicros > 0 && selectedUnit ? (
+                      <span className={`margin-pill ${marginClass(entered.marginBps)}`}>{formatPercent(entered.marginBps)}</span>
+                    ) : "venta neta − costo neto"}
+                  </small>
+                </div>
+                <div>
+                  <span>Utilidad de la línea</span>
+                  <strong className={enteredUtilityClass(entered)}>
+                    {enteredUnitCostMicros > 0 && qtyMilli > 0 ? formatMoney(entered.utilityTotalCents) : "—"}
+                  </strong>
+                  <small>si se vende todo</small>
+                </div>
+                <div>
+                  <span>Stock que suma</span>
+                  <strong>{baseUnitsReceivedMilli > 0 ? `${formatQty(baseUnitsReceivedMilli)} ${selected.unit.toLowerCase()}` : "—"}</strong>
+                  <small>
+                    {selectedUnit && selectedUnit.factorMilli > 1000
+                      ? `1 ${selectedUnit.name} = ${formatQty(selectedUnit.factorMilli)} und. base`
+                      : "unidades base"}
+                  </small>
+                </div>
+              </div>
+
+              <div className="purchase-sale-price-box">
+                <div className="form-grid">
+                  <label className="field"><span>Margen deseado (%)</span>
+                    <input type="text" inputMode="decimal" value={marginInput} onChange={(e) => setMarginInput(e.target.value)} placeholder="30" />
+                  </label>
+                  <label className="field"><span>Precio de venta sugerido (S/)</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={salePriceInput}
+                      onChange={(e) => { setSalePriceInput(e.target.value); setSalePriceTouched(true); }}
+                      placeholder={suggestedSalePriceCents > 0 ? centsToInput(suggestedSalePriceCents) : "0.00"}
+                    />
+                  </label>
+                </div>
+                <label className="check-field">
+                  <input
+                    type="checkbox"
+                    checked={updateSalePrice}
+                    onChange={(e) => setUpdateSalePrice(e.target.checked)}
+                    id="purchase-update-sale-price"
+                  />
+                  <span>
+                    Actualizar el precio de venta a <strong>{salePriceInput ? formatMoney(parseMoneyToCents(salePriceInput)) : "el sugerido"}</strong> al registrar la compra
+                    {suggestedSalePriceCents > 0 ? ` (sugerido: ${formatMoney(suggestedSalePriceCents)} para ${formatPercent(Math.round(desiredMarginPct * 100))} de margen)` : ""}
+                  </span>
+                </label>
+                <p className="field-hint">
+                  Ej.: factura «Coca Cola 500 ml — 24 unidades — S/ 48.00»: unidades 24 y precio total 48.00 dan un costo unitario de S/ 2.0000.
+                  El costo se ingresa con IGV si el documento lo incluye; al inventario va neto (sin IGV) y se promedia con el stock actual.
+                </p>
+              </div>
+
               <div className="purchase-pick-actions">
                 <button type="button" className="primary-button" onClick={addLine}><Plus size={16} /> Agregar línea</button>
-                <button type="button" className="ghost-button" onClick={() => { setSelected(null); setQuery(""); }}>Cancelar</button>
+                <button type="button" className="ghost-button" onClick={resetEntryForm}>Cancelar</button>
               </div>
-              <p className="field-hint">El costo se ingresa con IGV si el documento lo incluye; el costo de inventario se guarda neto y se promedia con el stock actual.</p>
             </div>
           ) : null}
         </section>
@@ -362,12 +594,22 @@ export function Purchases() {
         ) : (
           <>
             <div className="table-wrap">
-              <table className="data-table">
-                <thead><tr><th>Producto</th><th className="align-right">Cantidad</th><th className="align-right">Costo unit.</th><th className="align-right">Subtotal</th><th /></tr></thead>
+              <table className="data-table purchase-lines-table">
+                <thead>
+                  <tr>
+                    <th>Producto</th>
+                    <th className="align-right">Cantidad</th>
+                    <th className="align-right">Costo unit.</th>
+                    <th className="align-right">Precio total</th>
+                    <th className="align-right">Precio venta</th>
+                    <th className="align-right">Utilidad unit.</th>
+                    <th className="align-right">Margen</th>
+                    <th />
+                  </tr>
+                </thead>
                 <tbody>
                   {lines.map((line) => {
-                    const qty = Number(line.qty.replace(",", ".")) || 0;
-                    const unit = parseMoneyToCents(line.unitCost);
+                    const lineEco = economics(line.unitCostMicros, line.salePriceCents, line.taxRateBps, line.qtyMilli);
                     return (
                       <tr key={line.key}>
                         <td>
@@ -375,10 +617,21 @@ export function Purchases() {
                           {line.expiresAt ? (
                             <small className="block-muted">Vence: {line.expiresAt}</small>
                           ) : null}
+                          {line.newSalePriceCents ? (
+                            <small className="block-muted">Actualiza precio de venta a {formatMoney(line.newSalePriceCents)}</small>
+                          ) : null}
                         </td>
-                        <td className="align-right">{formatQty(Math.round(qty * 1000))}</td>
-                        <td className="align-right">{formatMoney(unit)}</td>
-                        <td className="align-right strong-cell">{formatMoney(Math.round(qty * unit))}</td>
+                        <td className="align-right">{formatQty(line.qtyMilli)}</td>
+                        <td className="align-right">{formatCost(line.unitCostMicros)}</td>
+                        <td className="align-right strong-cell">{formatMoney(lineEco.totalCents)}</td>
+                        <td className="align-right">{formatMoney(line.salePriceCents)}</td>
+                        <td className={`align-right strong-cell ${lineEco.utilityUnitCents < 0 ? "text-rose" : "text-green"}`}>
+                          {formatMoney(Math.round(lineEco.utilityUnitCents))}
+                          <small className="block-muted">total {formatMoney(lineEco.utilityTotalCents)}</small>
+                        </td>
+                        <td className="align-right">
+                          <span className={`margin-pill ${marginClass(lineEco.marginBps)}`}>{formatPercent(lineEco.marginBps)}</span>
+                        </td>
                         <td className="align-right">
                           <button type="button" className="ghost-button danger" title="Quitar línea" onClick={() => setLines((c) => c.filter((l) => l.key !== line.key))}><Trash2 size={15} /></button>
                         </td>
@@ -425,6 +678,27 @@ export function Purchases() {
           </table>
         </div>
       </section>
+
+      {showScanner ? (
+        <Suspense fallback={null}>
+          <BarcodeScanner
+            open={showScanner}
+            title="Escanear producto para la compra"
+            onClose={() => setShowScanner(false)}
+            onDetected={async (code) => {
+              const product = await findPosProductByBarcode(code).catch(() => null);
+              setShowScanner(false);
+              if (product) {
+                pickProduct(product);
+                setNotice(`Producto escaneado: «${product.name}». Ingresa las unidades totales y el precio total de la factura.`);
+              } else {
+                setQuery(code);
+                setError(`Código «${code}» no encontrado en el catálogo. Puedes crearlo primero en Productos y luego registrar la compra.`);
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       {detail ? (
         <div className="modal-backdrop" role="presentation">
@@ -482,4 +756,10 @@ export function Purchases() {
       ) : null}
     </div>
   );
+}
+
+function enteredUtilityClass(eco: ReturnType<typeof economics>): string | undefined {
+  if (eco.utilityUnitCents < 0) return "text-rose";
+  if (eco.utilityUnitCents > 0) return "text-green";
+  return undefined;
 }

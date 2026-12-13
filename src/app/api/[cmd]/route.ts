@@ -41,7 +41,15 @@ async function dispatch(user: UserInfo, cmd: string, args: Args): Promise<unknow
     case "get_dashboard_stats":
       return catalog.getDashboardStats(q, user);
     case "list_products":
-      return catalog.listProducts(q, user, aOptStr(args, "query"), aOptNum(args, "limit"), aOptNum(args, "offset"));
+      return catalog.listProducts(q, user, aOptStr(args, "query"), aOptNum(args, "limit"), aOptNum(args, "offset"), {
+        categoryId: aOptStr(args, "categoryId"),
+        brand: aOptStr(args, "brand"),
+        stockFilter: aOptStr(args, "stockFilter"),
+        expiryFilter: aOptStr(args, "expiryFilter"),
+        sort: aOptStr(args, "sort"),
+      });
+    case "list_product_filter_options":
+      return catalog.listProductFilterOptions(q, user);
     case "find_product_by_barcode":
       return catalog.findProductByBarcode(q, user, aStr(args, "barcode"));
 

@@ -11,8 +11,10 @@ import { requireAnyPermission, requirePermission } from "../auth";
 import type { UserInfo } from "../../types";
 import type {
   DashboardStats,
+  ListProductsFilters,
   Product,
   ProductEditDetail,
+  ProductFilterOptions,
   ProductPage,
   SaveProductInput,
 } from "../../types";
@@ -69,12 +71,21 @@ function mapProduct(row: any): Product {
   };
 }
 
+const PRODUCT_SORTS: Record<string, string> = {
+  name: "p.name",
+  expiry: "(p.expires_at IS NULL), p.expires_at ASC, p.name",
+  stockAsc: "COALESCE(sb.qty_milli, 0) ASC, p.name",
+  priceDesc: "pu.sale_price_cents DESC, p.name",
+  priceAsc: "pu.sale_price_cents ASC, p.name",
+};
+
 export async function listProducts(
   q: Queryable,
   user: UserInfo,
   queryText: string | null,
   limitArg: number | null,
   offsetArg: number | null,
+  filters?: ListProductsFilters | null,
 ): Promise<ProductPage> {
   requireAnyPermission(user, ["inventory.manage", "reports.view"]);
   const warehouseId = await defaultWarehouseId(q);
@@ -83,25 +94,167 @@ export async function listProducts(
   const limit = Math.min(200, Math.max(1, limitArg ?? 50));
   const offset = Math.max(0, offsetArg ?? 0);
 
+  const params: unknown[] = [warehouseId, search, like];
+  const addParam = (value: unknown): string => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+
+  let where = `p.deleted_at IS NULL
+       AND ($2 = '' OR p.name ILIKE $3 OR p.sku ILIKE $3
+            OR EXISTS (SELECT 1 FROM barcodes bc WHERE bc.product_id = p.id AND bc.code ILIKE $3))`;
+
+  const categoryId = (filters?.categoryId ?? "").trim();
+  if (categoryId === "__none__") {
+    where += "\n       AND p.category_id IS NULL";
+  } else if (categoryId && categoryId !== "all") {
+    const ph = addParam(categoryId);
+    // Una categoría padre incluye a sus hijas; una hija solo a sí misma.
+    where += `\n       AND (p.category_id = ${ph}
+            OR EXISTS (SELECT 1 FROM categories cc WHERE cc.id = p.category_id AND cc.parent_id = ${ph}))`;
+  }
+
+  const brand = (filters?.brand ?? "").trim();
+  if (brand && brand !== "all") {
+    where += `\n       AND b.name ILIKE ${addParam(brand)}`;
+  }
+
+  switch (filters?.stockFilter) {
+    case "in":
+      where += "\n       AND COALESCE(sb.qty_milli, 0) > 0";
+      break;
+    case "low":
+      where += "\n       AND p.min_stock_milli > 0 AND COALESCE(sb.qty_milli, 0) <= p.min_stock_milli";
+      break;
+    case "out":
+      where += "\n       AND COALESCE(sb.qty_milli, 0) <= 0";
+      break;
+    case "negative":
+      where += "\n       AND COALESCE(sb.qty_milli, 0) < 0";
+      break;
+    default:
+      break;
+  }
+
+  switch (filters?.expiryFilter) {
+    case "expired":
+      where += "\n       AND p.expires_at IS NOT NULL AND p.expires_at < current_date";
+      break;
+    case "soon":
+      where += "\n       AND p.expires_at >= current_date AND p.expires_at <= current_date + 30";
+      break;
+    case "valid":
+      where += "\n       AND p.expires_at > current_date + 30";
+      break;
+    case "none":
+      where += "\n       AND p.expires_at IS NULL";
+      break;
+    default:
+      break;
+  }
+
+  const orderBy = PRODUCT_SORTS[String(filters?.sort ?? "name")] ?? PRODUCT_SORTS.name;
+  const limitPh = addParam(limit);
+  const offsetPh = addParam(offset);
+
   const totalRow = await queryOne<{ count: string }>(
     q,
-    `SELECT COUNT(*) AS count FROM products p
-     WHERE p.deleted_at IS NULL
-       AND ($1 = '' OR p.name ILIKE $2 OR p.sku ILIKE $2
-            OR EXISTS (SELECT 1 FROM barcodes bc WHERE bc.product_id = p.id AND bc.code ILIKE $2))`,
-    [search, like],
+    `SELECT COUNT(*) AS count
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.category_id
+     LEFT JOIN categories parent ON parent.id = c.parent_id
+     LEFT JOIN brands b ON b.id = p.brand_id
+     LEFT JOIN stock_balances sb ON sb.product_id = p.id AND sb.warehouse_id = $1
+     WHERE ${where}`,
+    params.slice(0, -2),
   );
   const rows = await query<any>(
     q,
     `${PRODUCT_SELECT}
-     WHERE p.deleted_at IS NULL
-       AND ($2 = '' OR p.name ILIKE $3 OR p.sku ILIKE $3
-            OR EXISTS (SELECT 1 FROM barcodes bc WHERE bc.product_id = p.id AND bc.code ILIKE $3))
-     ORDER BY p.name
-     LIMIT $4 OFFSET $5`,
-    [warehouseId, search, like, limit, offset],
+     WHERE ${where}
+     ORDER BY ${orderBy}
+     LIMIT ${limitPh} OFFSET ${offsetPh}`,
+    params,
   );
   return { items: rows.map(mapProduct), total: Number(totalRow?.count ?? 0), limit, offset };
+}
+
+export async function listProductFilterOptions(
+  q: Queryable,
+  user: UserInfo,
+): Promise<ProductFilterOptions> {
+  requireAnyPermission(user, ["inventory.manage", "reports.view"]);
+  const warehouseId = await defaultWarehouseId(q);
+
+  const categoryRows = await query<any>(
+    q,
+    `SELECT c.id,
+            CASE WHEN parent.id IS NOT NULL THEN parent.name || ' / ' || c.name ELSE c.name END AS label,
+            (c.parent_id IS NULL) AS is_parent,
+            (SELECT COUNT(*) FROM products p
+             WHERE p.deleted_at IS NULL
+               AND (p.category_id = c.id
+                    OR EXISTS (SELECT 1 FROM categories child
+                               WHERE child.id = p.category_id AND child.parent_id = c.id))) AS cnt
+     FROM categories c
+     LEFT JOIN categories parent ON parent.id = c.parent_id
+     ORDER BY COALESCE(parent.name, c.name), c.name`,
+  );
+  const noneRow = await queryOne<any>(
+    q,
+    "SELECT COUNT(*) AS cnt FROM products WHERE deleted_at IS NULL AND category_id IS NULL",
+  );
+
+  const categories: ProductFilterOptions["categories"] = categoryRows
+    .filter((row) => Number(row.cnt) > 0)
+    .map((row) => ({
+      id: row.id,
+      label: row.label,
+      productCount: Number(row.cnt),
+      isParent: row.is_parent === true || row.is_parent === 1 || row.is_parent === "1",
+    }));
+  const noneCount = Number(noneRow?.cnt ?? 0);
+  if (noneCount > 0) {
+    categories.unshift({ id: "__none__", label: "Sin categoría", productCount: noneCount, isParent: false });
+  }
+
+  const brandRows = await query<any>(
+    q,
+    `SELECT b.name, COUNT(p.id) AS cnt
+     FROM brands b
+     JOIN products p ON p.brand_id = b.id AND p.deleted_at IS NULL
+     GROUP BY b.name
+     ORDER BY cnt DESC, b.name`,
+  );
+
+  const countRow = await queryOne<any>(
+    q,
+    `SELECT COUNT(*) AS total,
+            COUNT(*) FILTER (WHERE COALESCE(sb.qty_milli, 0) <= 0) AS out_of_stock,
+            COUNT(*) FILTER (WHERE p.min_stock_milli > 0 AND COALESCE(sb.qty_milli, 0) <= p.min_stock_milli) AS low_stock,
+            COUNT(*) FILTER (WHERE COALESCE(sb.qty_milli, 0) < 0) AS negative_stock,
+            COUNT(*) FILTER (WHERE p.expires_at IS NOT NULL AND p.expires_at < current_date) AS expired,
+            COUNT(*) FILTER (WHERE p.expires_at >= current_date AND p.expires_at <= current_date + 30) AS expiring_soon,
+            COUNT(*) FILTER (WHERE p.expires_at IS NULL) AS no_expiry
+     FROM products p
+     LEFT JOIN stock_balances sb ON sb.product_id = p.id AND sb.warehouse_id = $1
+     WHERE p.deleted_at IS NULL`,
+    [warehouseId],
+  );
+
+  return {
+    categories,
+    brands: brandRows.map((row) => ({ name: row.name, productCount: Number(row.cnt) })),
+    counts: {
+      total: Number(countRow?.total ?? 0),
+      outOfStock: Number(countRow?.out_of_stock ?? 0),
+      lowStock: Number(countRow?.low_stock ?? 0),
+      negativeStock: Number(countRow?.negative_stock ?? 0),
+      expired: Number(countRow?.expired ?? 0),
+      expiringSoon: Number(countRow?.expiring_soon ?? 0),
+      noExpiry: Number(countRow?.no_expiry ?? 0),
+    },
+  };
 }
 
 export async function findProductByBarcode(
