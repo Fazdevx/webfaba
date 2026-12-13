@@ -7500,3 +7500,152 @@ a:focus-visible,
     padding: 8px 10px;
   }
 }
+/* ------------------------- Factura escaneada (QR) en Compras */
+
+.invoice-scan-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #a7e8cf;
+  border-radius: 9px;
+  background: var(--teal-soft, #ecfdf5);
+  color: var(--teal-dark, #065f46);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.invoice-scan-summary svg {
+  flex: 0 0 auto;
+}
+
+.invoice-scan-summary span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.invoice-scan-clear {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--teal-dark, #065f46);
+}
+
+.qr-paste-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.qr-paste-row input[type="text"] {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.qr-paste-row input[type="text"]:focus {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.12);
+  outline: none;
+}
+
+.purchase-total-bar small {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+/* ------------------------- OCR de factura: revisión de líneas */
+
+.ocr-modal {
+  width: min(760px, 100%);
+}
+
+.ocr-candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55vh;
+  overflow-y: auto;
+  margin-top: 14px;
+  padding-right: 2px;
+}
+
+.ocr-candidate {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 92px 118px;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.ocr-candidate.no-match {
+  background: var(--surface-2);
+}
+
+.ocr-include {
+  padding-top: 3px;
+}
+
+.ocr-include input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--teal);
+}
+
+.ocr-candidate-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ocr-candidate-copy strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ocr-candidate-copy small {
+  color: var(--muted-2);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.ocr-candidate-copy select {
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+  max-width: 260px;
+}
+
+.ocr-candidate.no-match .ocr-candidate-copy strong {
+  color: var(--rose);
+  font-size: 12px;
+}
+
+@media (max-width: 620px) {
+  .ocr-candidate {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .ocr-qty {
+    grid-column: 2;
+  }
+
+  .ocr-total {
+    grid-column: 2;
+  }
+}
