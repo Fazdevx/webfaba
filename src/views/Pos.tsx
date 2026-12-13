@@ -1025,7 +1025,7 @@ export function Pos({ onNavigate, user }: PosProps) {
                 void handleScan();
               }
             }}
-            placeholder="Escanea un código de barras o busca por nombre…"
+            placeholder="Código de barras o producto…"
             aria-label="Escanear o buscar producto"
           />
           <span className="pos-scan-hint">
@@ -1033,7 +1033,7 @@ export function Pos({ onNavigate, user }: PosProps) {
           </span>
           <button
             type="button"
-            className="icon-button"
+            className="icon-button pos-scan-camera"
             onClick={() => setShowScanner(true)}
             title="Escanear código de barras con la cámara"
             aria-label="Escanear con la cámara"

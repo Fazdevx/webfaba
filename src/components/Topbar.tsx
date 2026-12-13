@@ -1,4 +1,4 @@
-import { CalendarDays, LogOut, Plus } from "lucide-react";
+import { CalendarDays, LogOut, Menu, Plus } from "lucide-react";
 import type { PageKey, UserInfo } from "../types";
 
 type TopbarProps = {
@@ -6,6 +6,8 @@ type TopbarProps = {
   onNavigate: (page: PageKey) => void;
   user: UserInfo;
   onLogout: () => void;
+  /** Abre el sidebar deslizable (solo visible en móvil). */
+  onMenuClick?: () => void;
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -67,7 +69,7 @@ function initialsOf(fullName: string): string {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase();
 }
 
-export function Topbar({ page, onNavigate, user, onLogout }: TopbarProps) {
+export function Topbar({ page, onNavigate, user, onLogout, onMenuClick }: TopbarProps) {
   const { title, subtitle } = titles[page];
   const today = new Intl.DateTimeFormat("es-PE", {
     weekday: "long",
@@ -77,6 +79,15 @@ export function Topbar({ page, onNavigate, user, onLogout }: TopbarProps) {
 
   return (
     <header className="topbar">
+      <button
+        type="button"
+        className="icon-button topbar-menu-btn"
+        onClick={onMenuClick}
+        aria-label="Abrir menú"
+        title="Menú"
+      >
+        <Menu size={20} />
+      </button>
       <div className="topbar-title">
         <h1>{title}</h1>
         <p>{subtitle}</p>
@@ -93,7 +104,7 @@ export function Topbar({ page, onNavigate, user, onLogout }: TopbarProps) {
           onClick={() => onNavigate("pos")}
         >
           <Plus size={17} />
-          Nueva venta
+          <span className="new-sale-label">Nueva venta</span>
         </button>
         <div className="user-chip" title={`Sesión de ${user.fullName}`}>
           <div className="avatar" aria-hidden="true">{initialsOf(user.fullName)}</div>

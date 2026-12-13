@@ -24,6 +24,7 @@ function App() {
   const [page, setPage] = useState<PageKey>("dashboard");
   const [refreshKey, setRefreshKey] = useState(0);
   const [reviewCount, setReviewCount] = useState(0);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [hasProducts, setHasProducts] = useState(false);
   const [user, setUser] = useState<UserInfo | null>(null);
   const [checkingSession, setCheckingSession] = useState(!isCustomerDisplay);
@@ -219,9 +220,25 @@ function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar active={page} onNavigate={setPage} reviewCount={reviewCount} user={user} />
+      <Sidebar
+        active={page}
+        onNavigate={setPage}
+        reviewCount={reviewCount}
+        user={user}
+        open={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+      />
       <div className="app-main">
-        <Topbar page={page} onNavigate={setPage} user={user} onLogout={() => void handleLogout()} />
+        <Topbar
+          page={page}
+          onNavigate={(target) => {
+            setPage(target);
+            setMobileNavOpen(false);
+          }}
+          user={user}
+          onLogout={() => void handleLogout()}
+          onMenuClick={() => setMobileNavOpen(true)}
+        />
         {user.mustChangePassword ? (
           <div className="daily-close-banner warn">
             <AlertTriangle size={16} />
