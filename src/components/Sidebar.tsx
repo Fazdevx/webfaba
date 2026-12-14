@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import {
   BarChart3,
+  ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
   HandCoins,
@@ -44,6 +45,7 @@ const sections: Array<{
       { key: "sales", label: "Ventas", icon: ReceiptText },
       { key: "products", label: "Productos", icon: Package, badge: "review" },
       { key: "inventory", label: "Inventario", icon: ClipboardList },
+      { key: "myInventory", label: "Mi inventario diario", icon: ClipboardCheck },
       { key: "purchases", label: "Compras", icon: ShoppingCart },
       { key: "customers", label: "Clientes · fiado", icon: HandCoins },
       { key: "cash", label: "Caja", icon: Wallet },

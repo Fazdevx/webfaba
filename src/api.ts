@@ -40,6 +40,8 @@ import type {
   CreditPaymentRow,
   CustomerRow,
   DailyCloseResult,
+  DailyCountPlan,
+  DailyCountResult,
   DailyInventoryPage,
   DailyInventoryRow,
   DashboardStats,
@@ -351,6 +353,15 @@ export function listInventory(params: { query?: string; filter?: string; limit?:
     limit: params.limit ?? 40,
     offset: params.offset ?? 0,
   });
+}
+export function getDailyCountPlan(date: string) {
+  return invoke<DailyCountPlan>("get_daily_count_plan", { date });
+}
+export function getMyDailyCountPlan(date: string) {
+  return invoke<DailyCountPlan>("get_my_daily_count_plan", { date });
+}
+export function recordDailyCount(productId: string, countedMilli: number, date: string) {
+  return invoke<DailyCountResult>("record_daily_count", { productId, countedMilli, date });
 }
 export function generateDailyInventory(date: string, regenerate = false) {
   return invoke<DailyInventoryRow>("generate_daily_inventory", { date, regenerate });

@@ -1,5 +1,6 @@
 import {
   audit,
+  defaultStoreId,
   defaultWarehouseId,
   newId,
   query,
@@ -8,10 +9,15 @@ import {
   withTx,
   type Queryable,
 } from "../db";
-import { requireAnyPermission, requirePermission } from "../auth";
+import { hasPermission, requireAnyPermission, requirePermission } from "../auth";
 import type { UserInfo } from "../../types";
 import type {
   DailyCloseResult,
+  DailyCountCashier,
+  DailyCountPlan,
+  DailyCountPlanCategory,
+  DailyCountPlanProduct,
+  DailyCountResult,
   DailyInventoryPage,
   DailyInventoryRow,
   InventoryPage,
@@ -219,6 +225,242 @@ async function snapshotById(q: Queryable, id: string): Promise<DailyInventoryRow
   );
   if (!row) throw new Error("El inventario diario no existe.");
   return mapSnapshot(row);
+}
+
+const COUNT_PLAN_CYCLE_DAYS = 30;
+const COUNT_PLAN_EPOCH = Date.UTC(2025, 0, 1);
+
+function parsePlanDate(value: string): number {
+  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+  return Date.UTC(year, month - 1, day);
+}
+
+function formatPlanDate(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function cycleDayIndexFor(date: string): number {
+  const daysSinceEpoch = Math.floor((parsePlanDate(date) - COUNT_PLAN_EPOCH) / 86_400_000);
+  return ((daysSinceEpoch % COUNT_PLAN_CYCLE_DAYS) + COUNT_PLAN_CYCLE_DAYS) % COUNT_PLAN_CYCLE_DAYS;
+}
+
+/** El plan puede consultarse para fechas futuras (vista general del ciclo). */
+function validatePlanDate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error("La fecha debe tener el formato AAAA-MM-DD.");
+  }
+  return value;
+}
+
+type AssignedPlanProduct = DailyCountPlanProduct & { day: number };
+
+async function loadPlanAssignments(
+  q: Queryable,
+  warehouseId: string,
+): Promise<{ products: AssignedPlanProduct[]; cashiers: DailyCountCashier[]; perDayTarget: number }> {
+  const rows = await query<any>(
+    q,
+    `SELECT p.id, p.name, p.sku,
+            CASE WHEN parent.name IS NOT NULL THEN parent.name || ' / ' || c.name ELSE c.name END AS category,
+            u.code AS unit, COALESCE(sb.qty_milli, 0) AS qty, p.min_stock_milli
+     FROM products p
+     JOIN units u ON u.id = p.base_unit_id
+     LEFT JOIN categories c ON c.id = p.category_id
+     LEFT JOIN categories parent ON parent.id = c.parent_id
+     LEFT JOIN stock_balances sb ON sb.product_id = p.id AND sb.warehouse_id = $1
+     WHERE p.deleted_at IS NULL
+     ORDER BY category, p.name`,
+    [warehouseId],
+  );
+  const cashierRows = await query<any>(
+    q,
+    `SELECT DISTINCT u.id, u.full_name
+     FROM users u
+     JOIN user_roles ur ON ur.user_id = u.id
+     JOIN roles r ON r.id = ur.role_id AND r.code = 'CASHIER'
+     WHERE u.is_active = 1
+     ORDER BY u.full_name, u.id`,
+  );
+  const cashiers: DailyCountCashier[] = cashierRows.map((row) => ({ id: row.id, name: row.full_name }));
+  const perDayTarget =
+    rows.length > 0 ? Math.max(1, Math.ceil(rows.length / COUNT_PLAN_CYCLE_DAYS)) : 0;
+
+  const products: AssignedPlanProduct[] = rows.map((row, index) => {
+    const day = perDayTarget > 0 ? Math.floor(index / perDayTarget) + 1 : 0;
+    const positionInDay = perDayTarget > 0 ? index % perDayTarget : 0;
+    const cashier = cashiers.length > 0 ? cashiers[positionInDay % cashiers.length] : null;
+    return {
+      productId: row.id,
+      name: row.name,
+      sku: row.sku,
+      category: (row.category as string | null) ?? null,
+      unit: row.unit,
+      stockMilli: Number(row.qty),
+      minStockMilli: Number(row.min_stock_milli),
+      assignedCashierId: cashier?.id ?? null,
+      assignedCashierName: cashier?.name ?? null,
+      day,
+    };
+  });
+
+  return { products, cashiers, perDayTarget };
+}
+
+async function computeDailyCountPlan(
+  q: Queryable,
+  dateArg: string | null,
+  onlyUserId: string | null,
+): Promise<DailyCountPlan> {
+  const warehouseId = await defaultWarehouseId(q);
+  const date = validatePlanDate(dateArg ?? todayLocal());
+  const { products: assigned, cashiers, perDayTarget } = await loadPlanAssignments(q, warehouseId);
+  const scoped = onlyUserId ? assigned.filter((p) => p.assignedCashierId === onlyUserId) : assigned;
+
+  const cycleDayIndex = cycleDayIndexFor(date);
+  const cycleStartMs = parsePlanDate(date) - cycleDayIndex * 86_400_000;
+  const toPlanProduct = ({ day: _day, ...product }: AssignedPlanProduct): DailyCountPlanProduct => product;
+
+  const categoryMap = new Map<string, DailyCountPlanCategory>();
+  for (const product of scoped) {
+    const label = product.category ?? "Sin categoría";
+    const entry =
+      categoryMap.get(label) ??
+      ({ label, productCount: 0, assignedDays: [], todayCount: 0 } satisfies DailyCountPlanCategory);
+    entry.productCount += 1;
+    if (!entry.assignedDays.includes(product.day)) entry.assignedDays.push(product.day);
+    if (product.day === cycleDayIndex + 1) entry.todayCount += 1;
+    categoryMap.set(label, entry);
+  }
+  for (const entry of categoryMap.values()) entry.assignedDays.sort((a, b) => a - b);
+
+  const days = Array.from({ length: COUNT_PLAN_CYCLE_DAYS }, (_, i) => {
+    const dayProducts = scoped.filter((p) => p.day === i + 1);
+    const assignmentMap = new Map<string, { cashierId: string | null; cashierName: string | null; productCount: number }>();
+    for (const product of dayProducts) {
+      const key = product.assignedCashierId ?? "__none__";
+      const entry =
+        assignmentMap.get(key) ??
+        { cashierId: product.assignedCashierId, cashierName: product.assignedCashierName, productCount: 0 };
+      entry.productCount += 1;
+      assignmentMap.set(key, entry);
+    }
+    return {
+      day: i + 1,
+      date: formatPlanDate(cycleStartMs + i * 86_400_000),
+      productCount: dayProducts.length,
+      categories: [...new Set(dayProducts.map((p) => p.category ?? "Sin categoría"))],
+      assignments: [...assignmentMap.values()],
+    };
+  });
+
+  return {
+    date,
+    cycleDay: cycleDayIndex + 1,
+    cycleLength: COUNT_PLAN_CYCLE_DAYS,
+    cycleStartDate: formatPlanDate(cycleStartMs),
+    totalProducts: assigned.length,
+    perDayTarget,
+    cashiers,
+    todaysProducts: scoped.filter((p) => p.day === cycleDayIndex + 1).map(toPlanProduct),
+    categories: [...categoryMap.values()],
+    days,
+  };
+}
+
+/**
+ * Plan cíclico de conteo por categorías: el catálogo ordenado por categoría
+ * y nombre se reparte en bloques diarios balanceados durante 30 días, y
+ * dentro de cada día los productos se reparten entre los cajeros activos
+ * (round-robin). La asignación es determinística por fecha.
+ */
+export async function getDailyCountPlan(
+  q: Queryable,
+  user: UserInfo,
+  dateArg: string | null,
+): Promise<DailyCountPlan> {
+  requireView(user);
+  return computeDailyCountPlan(q, dateArg, null);
+}
+
+/** Vista del cajero: solo sus productos asignados en el ciclo. */
+export async function getMyDailyCountPlan(
+  q: Queryable,
+  user: UserInfo,
+  dateArg: string | null,
+): Promise<DailyCountPlan> {
+  requireAnyPermission(user, ["sales.create", "inventory.manage", "reports.view"]);
+  return computeDailyCountPlan(q, dateArg, user.id);
+}
+
+/**
+ * Registra el conteo físico de un producto del inventario diario. Un
+ * supervisor puede contar cualquier producto; un cajero, solo los que el
+ * plan le asignó en esa fecha.
+ */
+export async function recordDailyCount(
+  user: UserInfo,
+  productId: string,
+  countedMilli: number,
+  dateArg: string | null,
+): Promise<DailyCountResult> {
+  if (countedMilli < 0) throw new Error("El conteo no puede ser negativo.");
+  const date = validateDate(dateArg ?? todayLocal());
+
+  return withTx(async (client) => {
+    const warehouseId = await defaultWarehouseId(client);
+    if (!hasPermission(user, "inventory.manage")) {
+      requirePermission(user, "sales.create");
+      const { products } = await loadPlanAssignments(client, warehouseId);
+      const assigned = products.find((p) => p.productId === productId);
+      const cycleDay = cycleDayIndexFor(date) + 1;
+      if (!assigned || assigned.day !== cycleDay || assigned.assignedCashierId !== user.id) {
+        throw new Error(
+          "Este producto no está asignado a tu inventario diario de esta fecha. Elige uno de los productos de tu lista.",
+        );
+      }
+    }
+
+    const row = await queryOne<any>(
+      client,
+      `SELECT p.name, pu.cost_micros, pu.id AS unit_id
+       FROM products p
+       JOIN product_units pu ON pu.product_id = p.id AND pu.is_default = 1
+       WHERE p.id = $1 AND p.deleted_at IS NULL`,
+      [productId],
+    );
+    if (!row) throw new Error("El producto no existe.");
+    const currentRow = await queryOne<any>(
+      client,
+      "SELECT qty_milli FROM stock_balances WHERE product_id = $1 AND warehouse_id = $2",
+      [productId, warehouseId],
+    );
+    const current = Number(currentRow?.qty_milli ?? 0);
+    const delta = countedMilli - current;
+    if (delta === 0) {
+      throw new Error("El conteo coincide con el stock actual; no hay ajuste que registrar.");
+    }
+    const storeId = await defaultStoreId(client);
+    await client.query(
+      `INSERT INTO stock_balances (product_id, warehouse_id, qty_milli, updated_at)
+       VALUES ($1,$2,$3,now())
+       ON CONFLICT (product_id, warehouse_id)
+       DO UPDATE SET qty_milli = EXCLUDED.qty_milli, updated_at = now()`,
+      [productId, warehouseId, countedMilli],
+    );
+    await client.query(
+      `INSERT INTO inventory_movements
+       (id, store_id, warehouse_id, product_id, product_unit_id, movement_type, qty_milli, unit_cost_micros, reference_type, notes, created_by)
+       VALUES ($1,$2,$3,$4,$5,'ADJUSTMENT',$6,$7,'COUNT',$8,$9)`,
+      [
+        newId(), storeId, warehouseId, productId, row.unit_id, delta,
+        Number(row.cost_micros), `Inventario diario ${date}`, user.id,
+      ],
+    );
+    await audit(client, user.id, "DAILY_COUNT_RECORDED", "product", productId, {
+      date, from: current, to: countedMilli,
+    });
+    return { productId, name: row.name, stockMilli: countedMilli };
+  });
 }
 
 export async function generateDailyInventory(

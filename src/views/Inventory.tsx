@@ -26,6 +26,7 @@ import {
   exportDailyInventoryCsv,
   findPosProductByBarcode,
   generateDailyInventory,
+  getDailyCountPlan,
   getDailyInventory,
   getInventorySummary,
   listDailyInventories,
@@ -33,6 +34,8 @@ import {
 } from "../api";
 import { formatCost, formatDate, formatInt, formatMoney, formatQty } from "../format";
 import type {
+  DailyCountPlan,
+  DailyCountPlanProduct,
   DailyInventoryPage,
   DailyInventoryRow,
   InventoryPage,
@@ -88,6 +91,7 @@ export function Inventory() {
   const [dailyDebounced, setDailyDebounced] = useState("");
   const [dailyOffset, setDailyOffset] = useState(0);
   const [needsRegenerate, setNeedsRegenerate] = useState(false);
+  const [countPlan, setCountPlan] = useState<DailyCountPlan | null>(null);
 
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanEntries, setScanEntries] = useState<ScanEntry[]>([]);
@@ -135,6 +139,18 @@ export function Inventory() {
     }, 250);
     return () => window.clearTimeout(timer);
   }, [dailySearch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getDailyCountPlan(dailyDate)
+      .then((plan) => {
+        if (!cancelled) setCountPlan(plan);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [dailyDate, reloadToken]);
 
   useEffect(() => {
     if (!selectedDate) {
@@ -255,6 +271,31 @@ export function Inventory() {
     setReloadToken((value) => value + 1);
   }
 
+  function shiftDailyDate(deltaDays: number) {
+    const [year, month, day] = dailyDate.split("-").map(Number) as [number, number, number];
+    const next = new Date(Date.UTC(year, month - 1, day) + deltaDays * 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    setDailyDate(`${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(next.getUTCDate())}`);
+    setNeedsRegenerate(false);
+  }
+
+  function startCountFromPlan(product: DailyCountPlanProduct) {
+    startCount({
+      productId: product.productId,
+      sku: product.sku,
+      name: product.name,
+      category: product.category,
+      brand: null,
+      unit: product.unit,
+      stockMilli: product.stockMilli,
+      minStockMilli: product.minStockMilli,
+      costMicros: 0,
+      priceCents: 0,
+      valueCents: 0,
+      lastMovementAt: null,
+    });
+  }
+
   function startCount(row: InventoryRow) {
     setCountProduct(row);
     setCounted(String(row.stockMilli / 1000));
@@ -328,6 +369,25 @@ export function Inventory() {
     } finally {
       setBusy(false);
     }
+  }
+
+  const todayCashierBreakdown = (() => {
+    const map = new Map<string, number>();
+    for (const product of countPlan?.todaysProducts ?? []) {
+      const name = product.assignedCashierName ?? "Sin cajero";
+      map.set(name, (map.get(name) ?? 0) + 1);
+    }
+    return [...map.entries()].map(([name, count]) => ({ name, count }));
+  })();
+
+  function cashiersForCategoryToday(label: string): string {
+    const map = new Map<string, number>();
+    for (const product of countPlan?.todaysProducts ?? []) {
+      if ((product.category ?? "Sin categoría") !== label) continue;
+      const name = product.assignedCashierName ?? "Sin cajero";
+      map.set(name, (map.get(name) ?? 0) + 1);
+    }
+    return [...map.entries()].map(([name, count]) => `${name} (${count})`).join(" · ");
   }
 
   const items = page?.items ?? [];
@@ -535,6 +595,170 @@ export function Inventory() {
           <span className="daily-status">
             {isTodayGenerated ? "El inventario de hoy ya fue generado." : "El inventario de hoy está pendiente."}
           </span>
+        </div>
+
+        <div className="count-plan">
+          <div className="count-plan-head">
+            <div>
+              <h3><CalendarDays size={16} /> Plan de conteo por categorías — ciclo de 30 días</h3>
+              <p>
+                {countPlan
+                  ? `Día ${countPlan.cycleDay} de ${countPlan.cycleLength} (ciclo desde el ${countPlan.cycleStartDate}) · ${formatInt(countPlan.totalProducts)} productos en total · ${formatInt(countPlan.perDayTarget)} por día aprox. En 30 días se repasa todo el catálogo, ordenado por categoría.`
+                  : "Cargando el plan de conteo…"}
+              </p>
+            </div>
+            <div className="count-plan-nav">
+              <button type="button" className="icon-button" onClick={() => shiftDailyDate(-1)} title="Día anterior del plan" aria-label="Día anterior del plan">
+                <ChevronLeft size={16} />
+              </button>
+              <button type="button" className="secondary-button tiny-button" onClick={() => { setDailyDate(todayLocal()); setNeedsRegenerate(false); }}>
+                Hoy
+              </button>
+              <button type="button" className="icon-button" onClick={() => shiftDailyDate(1)} disabled={dailyDate >= todayLocal()} title="Día siguiente del plan" aria-label="Día siguiente del plan">
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+
+          {countPlan ? (
+            <>
+              {countPlan.cashiers.length === 0 ? (
+                <div className="inline-alert" style={{ marginTop: 12 }}>
+                  <AlertTriangle size={16} />
+                  <span>
+                    No hay cajeros activos con rol <strong>CASHIER</strong>: el plan queda sin asignar.
+                    Crea o activa un cajero en Configuración → Usuarios para repartir el conteo diario.
+                  </span>
+                </div>
+              ) : (
+                <div className="count-plan-cashiers" role="status">
+                  <span>Asignado hoy a:</span>
+                  {todayCashierBreakdown.length > 0 ? (
+                    todayCashierBreakdown.map((entry) => (
+                      <span key={entry.name} className="cashier-pill">
+                        {entry.name} <strong>{formatInt(entry.count)}</strong>
+                      </span>
+                    ))
+                  ) : (
+                    <span className="muted-cell">ningún producto hoy</span>
+                  )}
+                  <span className="muted-cell">· Cajeros del ciclo: {countPlan.cashiers.map((c) => c.name).join(", ")}</span>
+                </div>
+              )}
+
+              <div className="count-plan-today">
+                <strong>
+                  Asignados para el {countPlan.date}: {formatInt(countPlan.todaysProducts.length)} producto(s)
+                  {countPlan.days[countPlan.cycleDay - 1]?.categories.length
+                    ? ` · ${countPlan.days[countPlan.cycleDay - 1].categories.join(", ")}`
+                    : ""}
+                </strong>
+                {countPlan.todaysProducts.length > 0 ? (
+                  <div className="count-plan-list">
+                    {countPlan.todaysProducts.map((product) => {
+                      const isOut = product.stockMilli <= 0;
+                      const isLow = product.minStockMilli > 0 && product.stockMilli <= product.minStockMilli;
+                      return (
+                        <div className="count-plan-item" key={product.productId}>
+                          <div className="count-plan-item-copy">
+                            <strong>{product.name}</strong>
+                            <small>
+                              {product.sku} · {product.category ?? "Sin categoría"} ·{" "}
+                              <span className="cashier-pill">{product.assignedCashierName ?? "Sin cajero"}</span> · sistema{" "}
+                              <span className={`stock-pill${isOut ? " out" : isLow ? " low" : ""}`}>
+                                {formatQty(product.stockMilli)} {product.unit.toLowerCase()}
+                              </span>
+                            </small>
+                          </div>
+                          <button type="button" className="ghost-button tiny" onClick={() => startCountFromPlan(product)}>
+                            Contar
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="field-hint">
+                    Este día del ciclo no tiene productos asignados (el catálogo ya se reparte en menos de 30 días). Avanza al día siguiente con el botón ›.
+                  </p>
+                )}
+              </div>
+
+              <div className="table-wrap">
+                <table className="data-table count-plan-table">
+                  <thead>
+                    <tr>
+                      <th>Categoría</th>
+                      <th className="align-right">Productos</th>
+                      <th>Día(s) de conteo en el ciclo</th>
+                      <th className="align-right">Hoy</th>
+                      <th>Cajero(s) hoy</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {countPlan.categories.map((category) => (
+                      <tr key={category.label} className={category.todayCount > 0 ? "row-selected" : ""}>
+                        <td><strong>{category.label}</strong></td>
+                        <td className="align-right">{formatInt(category.productCount)}</td>
+                        <td className="muted-cell">
+                          {category.assignedDays.map((day) => `Día ${day}`).join(", ")}
+                        </td>
+                        <td className="align-right">
+                          {category.todayCount > 0 ? (
+                            <span className="stock-pill">{formatInt(category.todayCount)} hoy</span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="muted-cell">
+                          {category.todayCount > 0 ? cashiersForCategoryToday(category.label) : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                    {countPlan.categories.length === 0 ? (
+                      <tr><td colSpan={5}><p className="cash-empty">Aún no hay productos en el catálogo para repartir en el plan.</p></td></tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="count-plan-days">
+                <strong>Asignación por día del ciclo</strong>
+                <div className="table-wrap count-plan-days-scroll">
+                  <table className="data-table count-plan-table" style={{ marginTop: 8 }}>
+                    <thead>
+                      <tr>
+                        <th>Día</th>
+                        <th>Fecha</th>
+                        <th className="align-right">Productos</th>
+                        <th>Cajero(s) asignado(s)</th>
+                        <th>Categorías del día</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {countPlan.days.map((day) => (
+                        <tr key={day.day} className={day.day === countPlan.cycleDay ? "row-selected" : ""}>
+                          <td className="mono">{day.day}</td>
+                          <td className="mono">{day.date}</td>
+                          <td className="align-right">{formatInt(day.productCount)}</td>
+                          <td>
+                            {day.assignments.length > 0
+                              ? day.assignments.map((a) => (
+                                  <span key={a.cashierId ?? "__none__"} className="cashier-pill" style={{ marginRight: 6 }}>
+                                    {a.cashierName ?? "Sin cajero"} <strong>{formatInt(a.productCount)}</strong>
+                                  </span>
+                                ))
+                              : "—"}
+                          </td>
+                          <td className="muted-cell">{day.categories.join(", ") || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : null}
         </div>
 
         <div className="table-wrap">

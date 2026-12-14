@@ -10,6 +10,7 @@ import { Customers } from "./views/Customers";
 import { Dashboard } from "./views/Dashboard";
 import { ImportPage } from "./views/ImportPage";
 import { Inventory } from "./views/Inventory";
+import { MyDailyInventory } from "./views/MyDailyInventory";
 import { Login } from "./views/Login";
 import { Pos } from "./views/Pos";
 import { Products } from "./views/Products";
@@ -197,6 +198,8 @@ function App() {
         return <Products onNavigate={setPage} refreshKey={refreshKey} />;
       case "inventory":
         return <Inventory />;
+      case "myInventory":
+        return <MyDailyInventory user={currentUser} />;
       case "pos":
         return <Pos onNavigate={setPage} user={currentUser} />;
       case "sales":

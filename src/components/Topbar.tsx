@@ -29,6 +29,10 @@ const titles: Record<PageKey, { title: string; subtitle: string }> = {
     title: "Inventario",
     subtitle: "Stock valorizado, conteo físico e inventario diario generado.",
   },
+  myInventory: {
+    title: "Mi inventario diario",
+    subtitle: "Productos asignados para contar hoy, por categoría.",
+  },
   import: {
     title: "Importar datos",
     subtitle: "Carga masiva del catálogo desde Excel con validación previa.",

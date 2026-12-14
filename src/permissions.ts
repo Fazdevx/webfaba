@@ -9,6 +9,7 @@ export const PAGE_PERMISSIONS: Record<PageKey, string[]> = {
   dashboard: ["reports.view"],
   products: ["inventory.manage"],
   inventory: ["inventory.manage", "reports.view"],
+  myInventory: ["inventory.manage", "reports.view", "sales.create"],
   import: ["inventory.manage"],
   pos: ["sales.create"],
   sales: ["sales.create"],

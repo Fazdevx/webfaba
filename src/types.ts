@@ -116,6 +116,7 @@ export type PageKey =
   | "dashboard"
   | "products"
   | "inventory"
+  | "myInventory"
   | "import"
   | "pos"
   | "sales"
@@ -606,6 +607,65 @@ export type DailyCloseResult = {
   backupCreated: boolean;
   backupFile: string | null;
 };
+export type DailyCountPlanProduct = {
+  productId: string;
+  name: string;
+  sku: string;
+  category: string | null;
+  unit: string;
+  stockMilli: number;
+  minStockMilli: number;
+  assignedCashierId: string | null;
+  assignedCashierName: string | null;
+};
+
+export type DailyCountCashier = {
+  id: string;
+  name: string;
+};
+
+export type DailyCountResult = {
+  productId: string;
+  name: string;
+  stockMilli: number;
+};
+
+export type DailyCountPlanCategory = {
+  label: string;
+  productCount: number;
+  /** Días del ciclo (1–30) en los que se cuenta esta categoría. */
+  assignedDays: number[];
+  /** Productos de esta categoría asignados a la fecha consultada. */
+  todayCount: number;
+};
+
+export type DailyCountPlanDay = {
+  day: number;
+  date: string;
+  productCount: number;
+  categories: string[];
+  /** Reparto de ese día entre cajeros (quién cuenta qué cantidad). */
+  assignments: Array<{
+    cashierId: string | null;
+    cashierName: string | null;
+    productCount: number;
+  }>;
+};
+
+export type DailyCountPlan = {
+  date: string;
+  /** Día del ciclo actual para la fecha consultada (1–30). */
+  cycleDay: number;
+  cycleLength: number;
+  cycleStartDate: string;
+  totalProducts: number;
+  perDayTarget: number;
+  cashiers: DailyCountCashier[];
+  todaysProducts: DailyCountPlanProduct[];
+  categories: DailyCountPlanCategory[];
+  days: DailyCountPlanDay[];
+};
+
 export type DailyInventoryPage = {
   snapshot: DailyInventoryRow;
   items: DailyInventoryItemRow[];

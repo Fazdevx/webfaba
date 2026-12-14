@@ -104,6 +104,12 @@ async function dispatch(user: UserInfo, cmd: string, args: Args): Promise<unknow
       return inv.getInventorySummary(q, user);
     case "list_inventory":
       return inv.listInventory(q, user, aStr(args, "query"), aOptStr(args, "filter") ?? "all", aNum(args, "limit", 50), aNum(args, "offset", 0));
+    case "get_daily_count_plan":
+      return inv.getDailyCountPlan(q, user, aOptStr(args, "date"));
+    case "get_my_daily_count_plan":
+      return inv.getMyDailyCountPlan(q, user, aOptStr(args, "date"));
+    case "record_daily_count":
+      return inv.recordDailyCount(user, aStr(args, "productId"), aNum(args, "countedMilli", 0), aOptStr(args, "date"));
     case "generate_daily_inventory":
       return inv.generateDailyInventory(user, aOptStr(args, "date"), aBool(args, "regenerate", false));
     case "list_daily_inventories":
